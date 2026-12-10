@@ -1,23 +1,13 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '2.70.1:1',
+  version: '2.70.1:2',
   releaseNotes: {
-    en_US: `Self-service password reset works again when SMTP is configured. Kimai now trusts every address enabled on the Web Interface — LAN addresses, .local, Tor and custom domains — and rejects a request whose host is not one of them. The admin account is still recovered with Set Admin Password.
-
-[Full upstream release notes](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
-    es_ES: `El restablecimiento de contraseñas vuelve a funcionar cuando SMTP está configurado. Kimai ahora confía en todas las direcciones activadas en la interfaz web — direcciones de la red local, .local, Tor y dominios personalizados — y rechaza una petición cuyo host no sea una de ellas. La cuenta admin se sigue recuperando con Establecer contraseña de administrador.
-
-[Notas completas de la versión](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
-    de_DE: `Das Zurücksetzen des Passworts per E-Mail funktioniert wieder, wenn SMTP konfiguriert ist. Kimai vertraut nun jeder für die Weboberfläche aktivierten Adresse — LAN-Adressen, .local, Tor und eigenen Domains — und weist eine Anfrage zurück, deren Host keine davon ist. Das admin-Konto wird weiterhin über Administrator-Passwort festlegen wiederhergestellt.
-
-[Vollständige Versionshinweise](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
-    pl_PL: `Samodzielne resetowanie hasła znów działa, gdy SMTP jest skonfigurowane. Kimai ufa teraz każdemu adresowi włączonemu w interfejsie WWW — adresom w sieci lokalnej, .local, Tor i własnym domenom — i odrzuca żądanie, którego host nie jest jednym z nich. Konto admin nadal odzyskuje się akcją Ustaw hasło administratora.
-
-[Pełne informacje o wydaniu](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
-    fr_FR: `La réinitialisation du mot de passe fonctionne de nouveau lorsque SMTP est configuré. Kimai fait désormais confiance à chaque adresse activée sur l'interface web — adresses du réseau local, .local, Tor et domaines personnalisés — et refuse une requête dont l'hôte n'en fait pas partie. Le compte admin se récupère toujours avec Définir le mot de passe administrateur.
-
-[Notes de version complètes](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
+    en_US: `Built with StartOS SDK 5.0.0, which fixes health checks growing in memory while the service runs and lets the service stop without waiting on a running health check. This version requires StartOS 0.4.3 or later.`,
+    es_ES: `Compilado con el SDK 5.0.0 de StartOS, que corrige el aumento de memoria de las comprobaciones de estado mientras el servicio está en marcha y permite detener el servicio sin esperar a una comprobación en curso. Esta versión requiere StartOS 0.4.3 o posterior.`,
+    de_DE: `Mit dem StartOS SDK 5.0.0 gebaut, das den wachsenden Speicherverbrauch von Statusprüfungen während des Betriebs behebt und den Dienst anhalten lässt, ohne auf eine laufende Statusprüfung zu warten. Diese Version erfordert StartOS 0.4.3 oder neuer.`,
+    pl_PL: `Zbudowano z StartOS SDK 5.0.0, który naprawia rosnące zużycie pamięci przez kontrole stanu podczas działania usługi i pozwala zatrzymać usługę bez czekania na trwającą kontrolę. Ta wersja wymaga StartOS 0.4.3 lub nowszego.`,
+    fr_FR: `Construit avec le SDK StartOS 5.0.0, qui corrige la hausse de mémoire des vérifications d'état pendant l'exécution du service et permet d'arrêter le service sans attendre une vérification en cours. Cette version nécessite StartOS 0.4.3 ou une version ultérieure.`,
   },
   migrations: {
     up: async () => {},
