@@ -5,21 +5,17 @@ export const manifest = setupManifest({
   id: 'kimai',
   title: 'Kimai',
   license: 'AGPL-3.0-or-later',
-  packageRepo: 'https://github.com/privkeyio/kimai-startos',
+  packageRepo: 'https://github.com/Start9-Community/kimai-startos',
   upstreamRepo: 'https://github.com/kimai/kimai',
   marketingUrl: 'https://www.kimai.org/',
   donationUrl: 'https://www.kimai.org/support.html',
   description: { short, long },
-  // 'main'    — Kimai's /opt/kimai/var (invoices, exports, templates, plugins)
-  // 'mysql'   — the MySQL data directory
-  // 'startos' — store.json (generated secrets + SMTP settings)
   volumes: ['main', 'mysql', 'startos'],
   images: {
-    // `2.66.0` is the Apache flavour: it shares a digest with the `apache`,
-    // `stable` and `2` tags, while `latest`/`fpm` point at the PHP-FPM build,
-    // which has no web server and would need an nginx sidecar.
+    // The bare version tag is the Apache build; `latest`/`fpm` ship no web
+    // server.
     kimai: {
-      source: { dockerTag: 'kimai/kimai2:2.66.0' },
+      source: { dockerTag: 'kimai/kimai2:2.70.1' },
       arch: ['x86_64', 'aarch64'],
     },
     mysql: {
@@ -27,13 +23,4 @@ export const manifest = setupManifest({
       arch: ['x86_64', 'aarch64'],
     },
   },
-  alerts: {
-    install: null,
-    update: null,
-    uninstall: null,
-    restore: null,
-    start: null,
-    stop: null,
-  },
-  dependencies: {},
 })

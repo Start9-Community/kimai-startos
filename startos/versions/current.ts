@@ -1,88 +1,26 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '2.66.0:2',
+  version: '2.70.1:1',
   releaseNotes: {
-    en_US: `Fixes the admin password being re-applied on every start.
+    en_US: `Self-service password reset works again when SMTP is configured. Kimai now trusts every address enabled on the Web Interface — LAN addresses, .local, Tor and custom domains — and rejects a request whose host is not one of them. The admin account is still recovered with Set Admin Password.
 
-The stored admin password was pushed into Kimai every time the service started.
-On an install whose database already held an "admin" account this package did
-not create — after importing data from another Kimai, or restoring a backup
-taken elsewhere — that silently reset the account's password on every restart.
-The password is now applied only when it has actually changed.
+[Full upstream release notes](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
+    es_ES: `El restablecimiento de contraseñas vuelve a funcionar cuando SMTP está configurado. Kimai ahora confía en todas las direcciones activadas en la interfaz web — direcciones de la red local, .local, Tor y dominios personalizados — y rechaza una petición cuyo host no sea una de ellas. La cuenta admin se sigue recuperando con Establecer contraseña de administrador.
 
-Setting a new password with the Set Admin Password action works exactly as
-before. Two misleading error lines that appeared in the log on every start are
-gone with it.
+[Notas completas de la versión](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
+    de_DE: `Das Zurücksetzen des Passworts per E-Mail funktioniert wieder, wenn SMTP konfiguriert ist. Kimai vertraut nun jeder für die Weboberfläche aktivierten Adresse — LAN-Adressen, .local, Tor und eigenen Domains — und weist eine Anfrage zurück, deren Host keine davon ist. Das admin-Konto wird weiterhin über Administrator-Passwort festlegen wiederhergestellt.
 
-The first start after this update applies the stored password one last time and
-records that it did; from then on it is left alone.`,
-    es_ES: `Corrige la reaplicación de la contraseña de administrador en cada inicio.
+[Vollständige Versionshinweise](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
+    pl_PL: `Samodzielne resetowanie hasła znów działa, gdy SMTP jest skonfigurowane. Kimai ufa teraz każdemu adresowi włączonemu w interfejsie WWW — adresom w sieci lokalnej, .local, Tor i własnym domenom — i odrzuca żądanie, którego host nie jest jednym z nich. Konto admin nadal odzyskuje się akcją Ustaw hasło administratora.
 
-La contraseña de administrador guardada se aplicaba a Kimai cada vez que el
-servicio se iniciaba. En una instalación cuya base de datos ya contenía una
-cuenta "admin" no creada por este paquete — tras importar datos de otro Kimai o
-restaurar una copia de seguridad hecha en otro sitio — eso restablecía
-silenciosamente la contraseña de esa cuenta en cada reinicio. Ahora la
-contraseña solo se aplica cuando realmente ha cambiado.
+[Pełne informacje o wydaniu](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
+    fr_FR: `La réinitialisation du mot de passe fonctionne de nouveau lorsque SMTP est configuré. Kimai fait désormais confiance à chaque adresse activée sur l'interface web — adresses du réseau local, .local, Tor et domaines personnalisés — et refuse une requête dont l'hôte n'en fait pas partie. Le compte admin se récupère toujours avec Définir le mot de passe administrateur.
 
-Establecer una contraseña nueva con la acción Establecer contraseña de
-administrador funciona igual que antes. Con ello desaparecen también dos líneas
-de error engañosas que aparecían en el registro en cada inicio.
-
-El primer inicio tras esta actualización aplica la contraseña guardada una última
-vez y deja constancia de ello; a partir de entonces no se vuelve a tocar.`,
-    de_DE: `Behebt das erneute Anwenden des Administrator-Passworts bei jedem Start.
-
-Das gespeicherte Administrator-Passwort wurde bei jedem Start des Dienstes in
-Kimai geschrieben. Bei einer Installation, deren Datenbank bereits ein nicht von
-diesem Paket angelegtes Konto "admin" enthielt — nach dem Import von Daten aus
-einem anderen Kimai oder der Wiederherstellung einer anderswo erstellten
-Sicherung — wurde dessen Passwort dadurch bei jedem Neustart stillschweigend
-zurückgesetzt. Das Passwort wird jetzt nur noch angewendet, wenn es sich
-tatsächlich geändert hat.
-
-Ein neues Passwort über die Aktion "Administrator-Passwort festlegen" zu setzen
-funktioniert genau wie zuvor. Zwei irreführende Fehlerzeilen, die bei jedem
-Start im Protokoll erschienen, entfallen damit ebenfalls.
-
-Der erste Start nach dieser Aktualisierung wendet das gespeicherte Passwort ein
-letztes Mal an und hält das fest; danach bleibt es unangetastet.`,
-    pl_PL: `Naprawia ponowne ustawianie hasła administratora przy każdym uruchomieniu.
-
-Zapisane hasło administratora było zapisywane w Kimai przy każdym uruchomieniu
-usługi. W instalacji, której baza danych zawierała już konto "admin" nieutworzone
-przez ten pakiet — po zaimportowaniu danych z innego Kimai lub przywróceniu kopii
-zapasowej wykonanej gdzie indziej — powodowało to ciche zresetowanie hasła tego
-konta przy każdym restarcie. Hasło jest teraz stosowane tylko wtedy, gdy
-faktycznie się zmieniło.
-
-Ustawianie nowego hasła akcją „Ustaw hasło administratora” działa dokładnie tak
-jak wcześniej. Znikają wraz z tym dwie mylące linie błędu, które pojawiały się w
-dzienniku przy każdym uruchomieniu.
-
-Pierwsze uruchomienie po tej aktualizacji zastosuje zapisane hasło ostatni raz i
-odnotuje ten fakt; od tego momentu hasło pozostaje nietknięte.`,
-    fr_FR: `Corrige la réapplication du mot de passe administrateur à chaque démarrage.
-
-Le mot de passe administrateur enregistré était appliqué à Kimai à chaque
-démarrage du service. Sur une installation dont la base de données contenait
-déjà un compte « admin » non créé par ce paquet — après l'import de données d'un
-autre Kimai ou la restauration d'une sauvegarde réalisée ailleurs — cela
-réinitialisait silencieusement le mot de passe de ce compte à chaque
-redémarrage. Le mot de passe n'est désormais appliqué que s'il a réellement
-changé.
-
-Définir un nouveau mot de passe avec l'action « Définir le mot de passe
-administrateur » fonctionne exactement comme avant. Deux lignes d'erreur
-trompeuses qui apparaissaient dans le journal à chaque démarrage disparaissent
-également.
-
-Le premier démarrage après cette mise à jour applique le mot de passe enregistré
-une dernière fois et le consigne ; ensuite il n'y touche plus.`,
+[Notes de version complètes](https://github.com/kimai/kimai/releases/tag/2.70.1)`,
   },
   migrations: {
-    up: async ({ effects }) => {},
+    up: async () => {},
     down: IMPOSSIBLE,
   },
 })
