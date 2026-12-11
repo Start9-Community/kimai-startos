@@ -86,7 +86,7 @@ Install generates the MySQL root password and Symfony `APP_SECRET` into `store.j
 On every start:
 
 1. The `clear-partial-init` oneshot empties the MySQL data directory if it has neither the `mysql/` system schema nor the `kimai` database directory — what a first start stopped mid-initialization leaves, and which otherwise makes the `mysql` entrypoint exit 1 on every start. Such a directory holds no data; it logs one line when it clears one.
-2. MySQL comes up (on the first start it initializes its data directory — several minutes is normal) and the `ensure-db-access` oneshot grants `root@%`, which a restore by an SDK before 5.0.0 lacks (see [Backups and Restore](#backups-and-restore)).
+2. MySQL comes up (on the first start it initializes its data directory — several minutes is normal).
 3. Kimai's entrypoint runs `kimai:install`, applying any pending schema migrations, then starts Apache.
 4. The `apply-admin-credentials` oneshot runs `kimai:user:create --ignore-existing` followed by `kimai:user:password`, so the `admin` super-admin exists and carries the password in `store.json`. **The package owns this account's password**: a change made inside Kimai reverts on the next start, and rotation goes through the Set Admin Password action.
 
@@ -127,7 +127,7 @@ Three.
 
 The database is **dumped, not copied**: `sdk.Backups.withMysqlDump` writes a logical dump before the backup and replays it into a freshly initialized data directory on restore, so the `mysql` volume's files are never captured and a restore survives a MySQL upgrade. The `main` volume (invoices, exports, templates, plugins) and the `startos` volume (`store.json`, whose `dbPassword` the restore uses to load the dump) are copied wholesale.
 
-Kimai connects over TCP to `127.0.0.1`, which only a `root@%` account matches. Since start-sdk 5.0.0 the SDK's restore creates `root@%` itself; SDKs before it created only `root@localhost`, reachable over the socket. The `mysql` readiness check still probes the socket, and the `ensure-db-access` oneshot still recreates `root@%` before Kimai starts, so a restore never depends on which account the SDK created — a no-op on a fresh install. The restored instance needs nothing else: the admin password and SMTP settings come back with `store.json`.
+Kimai connects over TCP to `127.0.0.1`, which only a `root@%` account matches. Since start-sdk 5.0.0 the SDK's restore creates `root@%` itself; SDKs before it created only `root@localhost`, reachable over the socket, and the `mysql` readiness check probes the socket so it passes either way. Every earlier release pinned such an SDK, so its restore produced only `root@localhost`; from 2.66.0:1 a per-start oneshot recreated `root@%`. A datadir restored by an earlier release and updated before its first start — or one from 2.66.0:0, which lacked that oneshot — therefore has no `root@%`. The update to 2.70.1:3 repairs that once: its migration starts MySQL temporarily (skipped when the data directory holds no database) and runs `CREATE USER IF NOT EXISTS 'root'@'%'` with the stored password and full grants. The restored instance needs nothing else: the admin password and SMTP settings come back with `store.json`.
 
 ## Limitations and Differences
 

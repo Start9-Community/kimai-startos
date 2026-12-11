@@ -10,8 +10,9 @@ import {
   DB_USER,
   KIMAI_APP_DIR,
   KIMAI_VAR_DIR,
+  MYSQL_ARGS,
   MYSQL_DATADIR,
-  MYSQL_SOCKET,
+  MYSQL_PING,
   TRUSTED_PROXIES,
   uiInterfaceId,
   uiMultiHostId,
@@ -101,12 +102,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       .addDaemon('mysql', {
         subcontainer: mysqlSub,
         exec: {
-          // The X Plugin (33060) listens on '::' regardless of bind-address,
-          // and Kimai never uses it.
-          command: sdk.useEntrypoint([
-            '--bind-address=127.0.0.1',
-            '--mysqlx=OFF',
-          ]),
+          command: sdk.useEntrypoint(MYSQL_ARGS),
           env: {
             MYSQL_ROOT_PASSWORD: dbPassword,
             MYSQL_DATABASE: DB_NAME,
@@ -115,19 +111,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
         ready: {
           display: i18n('Database'),
           fn: async () => {
-            // Over the socket: a datadir restored by an SDK before 5.0.0 has no
-            // TCP-reachable account until ensure-db-access has run.
-            const { exitCode } = await mysqlSub.exec(
-              [
-                'mysql',
-                `--socket=${MYSQL_SOCKET}`,
-                '-u',
-                DB_USER,
-                '-e',
-                'SELECT 1',
-              ],
-              { env: { MYSQL_PWD: dbPassword } },
-            )
+            const { exitCode } = await mysqlSub.exec(MYSQL_PING, {
+              env: { MYSQL_PWD: dbPassword },
+            })
             return exitCode === 0
               ? { result: 'success', message: i18n('The database is ready') }
               : {
@@ -141,20 +127,6 @@ export const main = sdk.setupMain(async ({ effects }) => {
           },
         },
         requires: ['clear-partial-init'],
-      })
-      // SDKs before 5.0.0 restored only root@localhost, and Kimai connects
-      // over TCP.
-      .addOneshot('ensure-db-access', {
-        subcontainer: mysqlSub,
-        exec: {
-          command: [
-            'sh',
-            '-ec',
-            `mysql --socket=${MYSQL_SOCKET} -u ${DB_USER} -e "CREATE USER IF NOT EXISTS '${DB_USER}'@'%' IDENTIFIED BY '$MYSQL_PWD'; GRANT ALL PRIVILEGES ON *.* TO '${DB_USER}'@'%' WITH GRANT OPTION; FLUSH PRIVILEGES;"`,
-          ],
-          env: { MYSQL_PWD: dbPassword },
-        },
-        requires: ['mysql'],
       })
       .addDaemon('kimai', {
         subcontainer: kimaiSub,
@@ -183,7 +155,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
               ),
             }),
         },
-        requires: ['mysql', 'ensure-db-access'],
+        requires: ['mysql'],
       })
       // Needs the schema kimai:install creates inside the daemon's entrypoint.
       .addOneshot('apply-admin-credentials', {
