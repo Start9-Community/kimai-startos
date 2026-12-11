@@ -8,12 +8,15 @@ import {
   DB_NAME,
   DB_SERVER_VERSION,
   DB_USER,
+  FIND_MYSQL_SCHEMA_ENTRY,
   KIMAI_APP_DIR,
   KIMAI_VAR_DIR,
-  MYSQL_ARGS,
   MYSQL_DATADIR,
-  MYSQL_PING,
+  MYSQL_HOST,
+  MYSQL_PORT,
+  MYSQL_X_PLUGIN_OFF,
   TRUSTED_PROXIES,
+  mysqlSubcontainer,
   uiInterfaceId,
   uiMultiHostId,
   uiPort,
@@ -42,7 +45,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   const kimaiEnv = {
     APP_ENV: 'prod',
-    DATABASE_URL: `mysql://${DB_USER}:${dbPassword}@127.0.0.1:3306/${DB_NAME}?charset=utf8mb4&serverVersion=${DB_SERVER_VERSION}`,
+    DATABASE_URL: `mysql://${DB_USER}:${dbPassword}@${MYSQL_HOST}:${MYSQL_PORT}/${DB_NAME}?charset=utf8mb4&serverVersion=${DB_SERVER_VERSION}`,
     APP_SECRET: appSecret,
     TRUSTED_PROXIES,
     TRUSTED_HOSTS: trustedHosts,
@@ -51,17 +54,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     MAILER_FROM: smtpCredentials?.from ?? 'kimai@kimai.local',
   }
 
-  const mysqlSub = sdk.SubContainer.of(
-    effects,
-    { imageId: 'mysql' },
-    sdk.Mounts.of().mountVolume({
-      volume: sdk.volumes.mysql,
-      subpath: null,
-      mountpoint: MYSQL_DATADIR,
-      readonly: false,
-    }),
-    'mysql-sub',
-  )
+  const mysqlSub = mysqlSubcontainer(effects, 'mysql-sub')
 
   const kimaiSub = sdk.SubContainer.of(
     effects,
@@ -75,22 +68,15 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'kimai-sub',
   )
 
-  // The entrypoint creates kimai/ only after it has set the root password.
-  const freshInstall =
-    (
-      await mysqlSub.exec([
-        'sh',
-        '-c',
-        `[ -e "${MYSQL_DATADIR}/${DB_NAME}" ] || [ -L "${MYSQL_DATADIR}/${DB_NAME}" ]`,
-      ])
-    ).exitCode !== 0
+  const { stdout: schemaEntry } = await mysqlSub.execFail([
+    'sh',
+    '-c',
+    FIND_MYSQL_SCHEMA_ENTRY,
+  ])
+  const needsDatabaseInit = schemaEntry.length === 0
 
   return (
     sdk.Daemons.of(effects)
-      // A first start interrupted before the entrypoint created kimai/ leaves a
-      // datadir that either makes the retry exit 1 (stray files, or corrupt
-      // redo logs) or starts with no root password. None holds data; any kimai
-      // entry might, so it is never wiped.
       .addOneshot('clear-partial-init', {
         subcontainer: mysqlSub,
         exec: {
@@ -98,10 +84,12 @@ export const main = sdk.setupMain(async ({ effects }) => {
             'sh',
             '-ec',
             [
-              `D=${MYSQL_DATADIR}`,
-              `if [ -e "$D/${DB_NAME}" ] || [ -L "$D/${DB_NAME}" ]; then exit 0; fi`,
-              'if [ -n "$(ls -A "$D")" ]; then echo "Clearing a partially initialized MySQL data directory"; fi',
-              'find "$D" -mindepth 1 -delete',
+              `schemaEntry=$(${FIND_MYSQL_SCHEMA_ENTRY})`,
+              '[ -z "$schemaEntry" ] || exit 0',
+              `firstEntry=$(find "${MYSQL_DATADIR}" -mindepth 1 -maxdepth 1 -print -quit)`,
+              '[ -n "$firstEntry" ] || exit 0',
+              'echo "Clearing a partially initialized MySQL data directory"',
+              `find "${MYSQL_DATADIR}" -mindepth 1 -delete`,
             ].join('\n'),
           ],
         },
@@ -110,7 +98,11 @@ export const main = sdk.setupMain(async ({ effects }) => {
       .addDaemon('mysql', {
         subcontainer: mysqlSub,
         exec: {
-          command: sdk.useEntrypoint(MYSQL_ARGS),
+          command: sdk.useEntrypoint([
+            `--bind-address=${MYSQL_HOST}`,
+            `--port=${MYSQL_PORT}`,
+            MYSQL_X_PLUGIN_OFF,
+          ]),
           env: {
             MYSQL_ROOT_PASSWORD: dbPassword,
             MYSQL_DATABASE: DB_NAME,
@@ -118,15 +110,24 @@ export const main = sdk.setupMain(async ({ effects }) => {
         },
         ready: {
           display: i18n('Database'),
-          fn: async () => {
-            const { exitCode } = await mysqlSub.exec(MYSQL_PING, {
-              env: { MYSQL_PWD: dbPassword },
-            })
+          fn: async (abort) => {
+            const { exitCode } = await mysqlSub.exec(
+              [
+                'mysql',
+                '--protocol=tcp',
+                `--host=${MYSQL_HOST}`,
+                `--port=${MYSQL_PORT}`,
+                `--user=${DB_USER}`,
+                `--database=${DB_NAME}`,
+                '--execute=SELECT 1',
+              ],
+              { env: { MYSQL_PWD: dbPassword }, abort },
+            )
             return exitCode === 0
               ? { result: 'success', message: i18n('The database is ready') }
               : {
                   result: 'loading',
-                  message: freshInstall
+                  message: needsDatabaseInit
                     ? i18n(
                         'Initializing a new database. This can take a while...',
                       )
