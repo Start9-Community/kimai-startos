@@ -39,7 +39,7 @@ Two upstream images, both unmodified, sharing one network namespace so Kimai rea
 | `kimai-sub`  | `kimai/kimai2` | Kimai's entrypoint: waits for the database, runs `kimai:install` (schema creation and migrations), then Apache in the foreground |
 | `mysql-sub`  | `mysql`        | MySQL, bound to loopback only                                                                                                    |
 
-Both run for `x86_64` and `aarch64` with their default entrypoints. The Kimai image is pinned to its **Apache** build (the bare version tag); the `latest`/`fpm` tags are PHP-FPM only and would need a web-server sidecar.
+Both run for `x86_64` and `aarch64` with their default entrypoints. The Kimai image is pinned to its **Apache** build (the bare version tag); the `latest`/`fpm` tags are PHP-FPM only and would need a web-server sidecar. MySQL's X Plugin uses a separate listener and stays disabled during service operation, backup, and restore.
 
 ## Volume and Data Layout
 
@@ -83,10 +83,10 @@ The port is bound on the `ui-multi` host with `protocol: 'http'`, so StartOS ter
 
 Install generates the MySQL root password and Symfony `APP_SECRET` into `store.json`, then holds the service on a critical task until an admin password exists — Kimai ships with no accounts, and its own first-run path (`ADMINPASS`/`ADMINMAIL`) can create an account but never rotate one, so it is not used.
 
-On every start:
+On every service start:
 
-1. The `clear-partial-init` oneshot empties the MySQL data directory unless it has a `kimai` database entry. The entrypoint creates `kimai/` only after it has set the root password, so a first start stopped before then leaves a directory that either makes the `mysql` entrypoint exit 1 on every start (stray files, or corrupt redo logs) or starts with no root password and hangs at "Starting the database...". Such a directory holds no data; it logs one line when it clears one, and never touches a directory with any `kimai` entry.
-2. MySQL comes up (on the first start it initializes its data directory — several minutes is normal) and the `ensure-db-access` oneshot grants `root@%`, which a restore by an SDK before 5.0.0 lacks (see [Backups and Restore](#backups-and-restore)).
+1. `clear-partial-init` lets MySQL retry setup if the first start stopped before creating the `kimai` database directory. The oneshot clears leftover initialization files only after confirming that the data directory has no `kimai` entry. It preserves any data directory with that entry, even if the database cannot start.
+2. MySQL comes up (on the first start it initializes its data directory — several minutes is normal). Once the server accepts authenticated socket queries and has networking enabled, `ensure-db-access` grants `root@%`, which a restore by an SDK before 5.0.0 lacks (see [Backups and Restore](#backups-and-restore)).
 3. Kimai's entrypoint runs `kimai:install`, applying any pending schema migrations, then starts Apache.
 4. The `apply-admin-credentials` oneshot runs `kimai:user:create --ignore-existing` followed by `kimai:user:password`, so the `admin` super-admin exists and carries the password in `store.json`. **The package owns this account's password**: a change made inside Kimai reverts on the next start, and rotation goes through the Set Admin Password action.
 
@@ -119,7 +119,7 @@ Three.
 
 | Check   | Displayed as  | Probes                                            | A failure means                                                                                                                                                                                     |
 | ------- | ------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mysql` | Database      | `SELECT 1` over the unix socket                   | `loading` while the data directory initializes (first start) or the server starts; a persistent failure is in the `mysql-sub` logs                                                                  |
+| `mysql` | Database      | Socket query confirming networking is enabled    | `loading` while the data directory initializes (first start) or the server starts; a persistent failure is in the `mysql-sub` logs                                                                  |
 | `kimai` | Web Interface | Port 8001 listening, with a 5-minute grace period | Apache only binds after `kimai:install` finishes, so "starting" during the first minutes is migrations running; past the grace period, read the `kimai-sub` log for the migration or database error |
 | `email` | Email         | Whether an SMTP configuration is stored           | `disabled` is informational: no mailer is configured and Kimai's email features silently do nothing until Configure SMTP is run                                                                     |
 

@@ -8,10 +8,12 @@ import {
   DB_NAME,
   DB_SERVER_VERSION,
   DB_USER,
+  FIND_MYSQL_SCHEMA_ENTRY,
   KIMAI_APP_DIR,
   KIMAI_VAR_DIR,
   MYSQL_DATADIR,
   MYSQL_SOCKET,
+  MYSQL_X_PLUGIN_OFF,
   TRUSTED_PROXIES,
   uiInterfaceId,
   uiMultiHostId,
@@ -74,22 +76,15 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'kimai-sub',
   )
 
-  // The entrypoint creates kimai/ only after it has set the root password.
-  const freshInstall =
-    (
-      await mysqlSub.exec([
-        'sh',
-        '-c',
-        `[ -e "${MYSQL_DATADIR}/${DB_NAME}" ] || [ -L "${MYSQL_DATADIR}/${DB_NAME}" ]`,
-      ])
-    ).exitCode !== 0
+  const { stdout: schemaEntry } = await mysqlSub.execFail([
+    'sh',
+    '-c',
+    FIND_MYSQL_SCHEMA_ENTRY,
+  ])
+  const freshInstall = schemaEntry.length === 0
 
   return (
     sdk.Daemons.of(effects)
-      // A first start interrupted before the entrypoint created kimai/ leaves a
-      // datadir that either makes the retry exit 1 (stray files, or corrupt
-      // redo logs) or starts with no root password. None holds data; any kimai
-      // entry might, so it is never wiped.
       .addOneshot('clear-partial-init', {
         subcontainer: mysqlSub,
         exec: {
@@ -97,10 +92,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
             'sh',
             '-ec',
             [
-              `D=${MYSQL_DATADIR}`,
-              `if [ -e "$D/${DB_NAME}" ] || [ -L "$D/${DB_NAME}" ]; then exit 0; fi`,
-              'if [ -n "$(ls -A "$D")" ]; then echo "Clearing a partially initialized MySQL data directory"; fi',
-              'find "$D" -mindepth 1 -delete',
+              `schemaEntry=$(${FIND_MYSQL_SCHEMA_ENTRY})`,
+              '[ -z "$schemaEntry" ] || exit 0',
+              `if [ -n "$(ls -A "${MYSQL_DATADIR}")" ]; then echo "Clearing a partially initialized MySQL data directory"; fi`,
+              `find "${MYSQL_DATADIR}" -mindepth 1 -delete`,
             ].join('\n'),
           ],
         },
@@ -109,11 +104,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
       .addDaemon('mysql', {
         subcontainer: mysqlSub,
         exec: {
-          // The X Plugin (33060) listens on '::' regardless of bind-address,
-          // and Kimai never uses it.
           command: sdk.useEntrypoint([
             '--bind-address=127.0.0.1',
-            '--mysqlx=OFF',
+            MYSQL_X_PLUGIN_OFF,
           ]),
           env: {
             MYSQL_ROOT_PASSWORD: dbPassword,
@@ -122,21 +115,24 @@ export const main = sdk.setupMain(async ({ effects }) => {
         },
         ready: {
           display: i18n('Database'),
-          fn: async () => {
+          fn: async (abort) => {
             // Over the socket: a datadir restored by an SDK before 5.0.0 has no
             // TCP-reachable account until ensure-db-access has run.
-            const { exitCode } = await mysqlSub.exec(
+            const { exitCode, stdout } = await mysqlSub.exec(
               [
                 'mysql',
                 `--socket=${MYSQL_SOCKET}`,
                 '-u',
                 DB_USER,
+                '--batch',
+                '--skip-column-names',
                 '-e',
-                'SELECT 1',
+                'SELECT @@GLOBAL.skip_networking',
               ],
-              { env: { MYSQL_PWD: dbPassword } },
+              { env: { MYSQL_PWD: dbPassword }, abort },
             )
-            return exitCode === 0
+            // The temporary bootstrap server also accepts socket connections.
+            return exitCode === 0 && stdout.toString().trim() === '0'
               ? { result: 'success', message: i18n('The database is ready') }
               : {
                   result: 'loading',
