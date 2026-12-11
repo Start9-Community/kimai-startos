@@ -75,11 +75,29 @@ export const main = sdk.setupMain(async ({ effects }) => {
   )
 
   const freshInstall =
-    (await mysqlSub.exec(['test', '-f', `${MYSQL_DATADIR}/ibdata1`]))
-      .exitCode !== 0
+    (await mysqlSub.exec(['test', '-d', `${MYSQL_DATADIR}/mysql`])).exitCode !==
+    0
 
   return (
     sdk.Daemons.of(effects)
+      // A first start interrupted mid --initialize leaves files but no mysql/,
+      // and the entrypoint's retry then aborts on a non-empty dir.
+      .addOneshot('clear-partial-init', {
+        subcontainer: mysqlSub,
+        exec: {
+          command: [
+            'sh',
+            '-ec',
+            [
+              `D=${MYSQL_DATADIR}`,
+              `if [ -d "$D/mysql" ] || [ -d "$D/${DB_NAME}" ]; then exit 0; fi`,
+              'if [ -n "$(ls -A "$D")" ]; then echo "Clearing a partially initialized MySQL data directory"; fi',
+              'find "$D" -mindepth 1 -delete',
+            ].join('\n'),
+          ],
+        },
+        requires: [],
+      })
       .addDaemon('mysql', {
         subcontainer: mysqlSub,
         exec: {
@@ -122,7 +140,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
                 }
           },
         },
-        requires: [],
+        requires: ['clear-partial-init'],
       })
       // SDKs before 5.0.0 restored only root@localhost, and Kimai connects
       // over TCP.

@@ -34,10 +34,10 @@
 
 Two upstream images, both unmodified, sharing one network namespace so Kimai reaches MySQL over `127.0.0.1`.
 
-| Subcontainer | Image           | Purpose                                                        |
-| ------------ | --------------- | -------------------------------------------------------------- |
-| `kimai-sub`  | `kimai/kimai2`  | Kimai's entrypoint: waits for the database, runs `kimai:install` (schema creation and migrations), then Apache in the foreground |
-| `mysql-sub`  | `mysql`         | MySQL, bound to loopback only                                  |
+| Subcontainer | Image          | Purpose                                                                                                                          |
+| ------------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `kimai-sub`  | `kimai/kimai2` | Kimai's entrypoint: waits for the database, runs `kimai:install` (schema creation and migrations), then Apache in the foreground |
+| `mysql-sub`  | `mysql`        | MySQL, bound to loopback only                                                                                                    |
 
 Both run for `x86_64` and `aarch64` with their default entrypoints. The Kimai image is pinned to its **Apache** build (the bare version tag); the `latest`/`fpm` tags are PHP-FPM only and would need a web-server sidecar.
 
@@ -45,11 +45,11 @@ Both run for `x86_64` and `aarch64` with their default entrypoints. The Kimai im
 
 Three volumes, one of which is never mounted into a container.
 
-| Volume    | Mount point      | Contents                                                                     |
-| --------- | ---------------- | ---------------------------------------------------------------------------- |
-| `main`    | `/opt/kimai/var` | Invoices, exports, invoice/export templates, plugins, sessions, logs         |
-| `mysql`   | `/var/lib/mysql` | MySQL data directory                                                         |
-| `startos` | —                | `store.json`, read by the package on the host side                           |
+| Volume    | Mount point      | Contents                                                             |
+| --------- | ---------------- | -------------------------------------------------------------------- |
+| `main`    | `/opt/kimai/var` | Invoices, exports, invoice/export templates, plugins, sessions, logs |
+| `mysql`   | `/var/lib/mysql` | MySQL data directory                                                 |
+| `startos` | —                | `store.json`, read by the package on the host side                   |
 
 The upstream Docker Compose example mounts only `var/data` and `var/plugins`; this package mounts all of `/opt/kimai/var` — the directory the image declares as its `VOLUME` — because rendered invoices, exports and custom templates live in its other subdirectories and would otherwise vanish on restart.
 
@@ -57,8 +57,8 @@ The upstream Docker Compose example mounts only `var/data` and `var/plugins`; th
 
 One, on the `startos` volume.
 
-| Model       | File         | Contents                                                                                |
-| ----------- | ------------ | --------------------------------------------------------------------------------------- |
+| Model       | File         | Contents                                                                                                        |
+| ----------- | ------------ | --------------------------------------------------------------------------------------------------------------- |
 | `storeJson` | `store.json` | `dbPassword`, `appSecret` (generated at install), `adminPassword` (set by an action), `smtp` (set by an action) |
 
 Kimai itself is configured entirely through environment variables that the package derives from `store.json` and from the Web Interface's own hostnames on every start: `DATABASE_URL`, `APP_SECRET`, `APP_ENV`, `TRUSTED_PROXIES`, `TRUSTED_HOSTS`, `MAILER_URL` and `MAILER_FROM`. Nothing is written into Kimai's own config tree, and everything inside Kimai's admin UI — users, teams, customers, projects, rates, templates, plugins — belongs to the user and is never touched by the package.
@@ -73,9 +73,9 @@ None.
 
 One HTTP interface serving both the web UI and Kimai's REST API.
 
-| Interface | Id   | Type | Internal port | Serves                                   |
-| --------- | ---- | ---- | ------------- | ---------------------------------------- |
-| Web Interface | `ui` | ui | 8001        | Kimai's web UI, and its REST API under `/api` |
+| Interface     | Id   | Type | Internal port | Serves                                        |
+| ------------- | ---- | ---- | ------------- | --------------------------------------------- |
+| Web Interface | `ui` | ui   | 8001          | Kimai's web UI, and its REST API under `/api` |
 
 The port is bound on the `ui-multi` host with `protocol: 'http'`, so StartOS terminates TLS and adds the `X-Forwarded-*` headers.
 
@@ -85,9 +85,10 @@ Install generates the MySQL root password and Symfony `APP_SECRET` into `store.j
 
 On every start:
 
-1. MySQL comes up (on the first start it initializes its data directory — several minutes is normal) and the `ensure-db-access` oneshot grants `root@%`, which a restore by an SDK before 5.0.0 lacks (see [Backups and Restore](#backups-and-restore)).
-2. Kimai's entrypoint runs `kimai:install`, applying any pending schema migrations, then starts Apache.
-3. The `apply-admin-credentials` oneshot runs `kimai:user:create --ignore-existing` followed by `kimai:user:password`, so the `admin` super-admin exists and carries the password in `store.json`. **The package owns this account's password**: a change made inside Kimai reverts on the next start, and rotation goes through the Set Admin Password action.
+1. The `clear-partial-init` oneshot empties the MySQL data directory if it has neither the `mysql/` system schema nor the `kimai` database directory — what a first start stopped mid-initialization leaves, and which otherwise makes the `mysql` entrypoint exit 1 on every start. Such a directory holds no data; it logs one line when it clears one.
+2. MySQL comes up (on the first start it initializes its data directory — several minutes is normal) and the `ensure-db-access` oneshot grants `root@%`, which a restore by an SDK before 5.0.0 lacks (see [Backups and Restore](#backups-and-restore)).
+3. Kimai's entrypoint runs `kimai:install`, applying any pending schema migrations, then starts Apache.
+4. The `apply-admin-credentials` oneshot runs `kimai:user:create --ignore-existing` followed by `kimai:user:password`, so the `admin` super-admin exists and carries the password in `store.json`. **The package owns this account's password**: a change made inside Kimai reverts on the next start, and rotation goes through the Set Admin Password action.
 
 The account is created with the placeholder address `admin@kimai.local`; nothing is ever sent to it, and the user is told to change it inside Kimai.
 
@@ -95,10 +96,10 @@ The account is created with the placeholder address `admin@kimai.local`; nothing
 
 Two, both user-facing. Either one rewrites `store.json`, which restarts the service if it is running.
 
-| Action               | When to run it                                       | Cost / repeat safety                                                                 | State changed                       |
-| -------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------- |
+| Action               | When to run it                                               | Cost / repeat safety                                                                              | State changed                                                                    |
+| -------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `set-admin-password` | First setup (raised as a task), a lost password, or rotation | Restarts the service (about a minute); each run invalidates the previous password; safe to repeat | `adminPassword` in `store.json`, then the `admin` row in MySQL on the next start |
-| `configure-smtp`     | Kimai should send invoices or reports | Restarts the service (about a minute); safe to repeat                              | `smtp` in `store.json`, rendered into `MAILER_URL`/`MAILER_FROM` |
+| `configure-smtp`     | Kimai should send invoices or reports                        | Restarts the service (about a minute); safe to repeat                                             | `smtp` in `store.json`, rendered into `MAILER_URL`/`MAILER_FROM`                 |
 
 `set-admin-password` returns the username and the new password once; it is not readable afterwards. `configure-smtp` renders the stored selection into a Symfony Mailer DSN — `smtps://` for implicit TLS, `smtp://` for STARTTLS, `null://null` when disabled — with credentials percent-encoded.
 
@@ -106,8 +107,8 @@ Two, both user-facing. Either one rewrites `store.json`, which restarts the serv
 
 One.
 
-| Task                 | Severity   | Raised when                             | Cleared by                                  |
-| -------------------- | ---------- | --------------------------------------- | ------------------------------------------- |
+| Task                 | Severity   | Raised when                                                                                                 | Cleared by                                                       |
+| -------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | `set-admin-password` | `critical` | `store.json` holds no `adminPassword` — on install, or after a restore of a backup taken before one was set | Running the action; it does not return once a password is stored |
 
 While it is raised the service cannot be started and its ordinary controls are hidden.
@@ -116,11 +117,11 @@ While it is raised the service cannot be started and its ordinary controls are h
 
 Three.
 
-| Check   | Displayed as  | Probes                                                                          | A failure means                                                                                                                              |
-| ------- | ------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mysql` | Database      | `SELECT 1` over the unix socket                                                 | `loading` while the data directory initializes (first start) or the server starts; a persistent failure is in the `mysql-sub` logs           |
-| `kimai` | Web Interface | Port 8001 listening, with a 5-minute grace period                                | Apache only binds after `kimai:install` finishes, so "starting" during the first minutes is migrations running; past the grace period, read the `kimai-sub` log for the migration or database error |
-| `email` | Email         | Whether an SMTP configuration is stored                                          | `disabled` is informational: no mailer is configured and Kimai's email features silently do nothing until Configure SMTP is run              |
+| Check   | Displayed as  | Probes                                            | A failure means                                                                                                                                                                                     |
+| ------- | ------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mysql` | Database      | `SELECT 1` over the unix socket                   | `loading` while the data directory initializes (first start) or the server starts; a persistent failure is in the `mysql-sub` logs                                                                  |
+| `kimai` | Web Interface | Port 8001 listening, with a 5-minute grace period | Apache only binds after `kimai:install` finishes, so "starting" during the first minutes is migrations running; past the grace period, read the `kimai-sub` log for the migration or database error |
+| `email` | Email         | Whether an SMTP configuration is stored           | `disabled` is informational: no mailer is configured and Kimai's email features silently do nothing until Configure SMTP is run                                                                     |
 
 ## Backups and Restore
 
