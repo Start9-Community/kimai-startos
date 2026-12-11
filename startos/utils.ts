@@ -3,6 +3,11 @@ export const uiPort = 8001
 
 export const MYSQL_DATADIR = '/var/lib/mysql'
 export const MYSQL_SOCKET = '/var/run/mysqld/mysqld.sock'
+// --bind-address=127.0.0.1 is load-bearing: root@'%' (created by the SDK's
+// restore and by 2.70.1:3's repair) is safe only because MySQL listens on
+// loopback alone. The X Plugin (33060) listens on '::' regardless of
+// bind-address, and Kimai never uses it.
+export const MYSQL_ARGS = ['--bind-address=127.0.0.1', '--mysqlx=OFF']
 
 // The image declares this as its VOLUME; invoices, exports and templates live
 // here alongside the `data` and `plugins` dirs upstream's compose file mounts.
@@ -11,6 +16,16 @@ export const KIMAI_APP_DIR = '/opt/kimai'
 
 export const DB_NAME = 'kimai'
 export const DB_USER = 'root'
+// Over the socket: the root account always exists at localhost, whatever
+// accounts a restored datadir carries for TCP.
+export const MYSQL_PING = [
+  'mysql',
+  `--socket=${MYSQL_SOCKET}`,
+  '-u',
+  DB_USER,
+  '-e',
+  'SELECT 1',
+]
 // Must match the `mysql` image tag in the manifest: Doctrine picks its SQL
 // platform from it.
 export const DB_SERVER_VERSION = '8.4.11'
