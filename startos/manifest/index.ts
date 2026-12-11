@@ -11,6 +11,7 @@ export const manifest = setupManifest({
   donationUrl: 'https://www.kimai.org/support.html',
   description: { short, long },
   volumes: ['main', 'mysql', 'startos'],
+  sharedVolumes: true,
   images: {
     // The bare version tag is the Apache build; `latest`/`fpm` ship no web
     // server.

@@ -14,6 +14,17 @@ export const MYSQL_ARGS = ['--bind-address=127.0.0.1', '--mysqlx=OFF']
 export const KIMAI_VAR_DIR = '/opt/kimai/var'
 export const KIMAI_APP_DIR = '/opt/kimai'
 
+// The invoice mirror's own paths. The shared volume is mounted on the
+// subcontainer's rootfs, outside the `main` mount, which is read-only there.
+export const MIRROR_VAR_DIR = '/mnt/kimai-var'
+export const MIRROR_SHARE_DIR = '/mnt/shared-volume'
+// Kimai archives every generated invoice here (its data_dir + 'invoices').
+export const MIRROR_SOURCE = `${MIRROR_VAR_DIR}/data/invoices`
+export const INVOICE_EXPORT_FOLDER = 'kimai-invoices'
+export const MIRROR_MARKER = '/tmp/invoice-mirror.ok'
+export const MIRROR_INTERVAL_SECONDS = 60
+export const MIRROR_STALE_MINUTES = 10
+
 export const DB_NAME = 'kimai'
 export const DB_USER = 'root'
 // Over the socket: the root account always exists at localhost, whatever

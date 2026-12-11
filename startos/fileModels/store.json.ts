@@ -7,6 +7,8 @@ const shape = z.looseObject({
   appSecret: z.string().catch(''),
   adminPassword: z.string().catch(''),
   smtp: smtpShape,
+  // Stable ID of the shared volume invoices are copied to; names can change.
+  invoiceVolumeId: z.string().nullable().catch(null),
 })
 
 export const storeJson = FileHelper.json(

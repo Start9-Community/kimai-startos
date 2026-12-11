@@ -1,4 +1,5 @@
 import { smtpShape, T, z } from '@start9labs/start-sdk'
+import { stat } from 'node:fs/promises'
 import { storeJson } from './fileModels/store.json'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
@@ -8,8 +9,15 @@ import {
   DB_NAME,
   DB_SERVER_VERSION,
   DB_USER,
+  INVOICE_EXPORT_FOLDER,
   KIMAI_APP_DIR,
   KIMAI_VAR_DIR,
+  MIRROR_INTERVAL_SECONDS,
+  MIRROR_MARKER,
+  MIRROR_SHARE_DIR,
+  MIRROR_SOURCE,
+  MIRROR_STALE_MINUTES,
+  MIRROR_VAR_DIR,
   MYSQL_ARGS,
   MYSQL_DATADIR,
   MYSQL_PING,
@@ -22,7 +30,15 @@ import {
 export const main = sdk.setupMain(async ({ effects }) => {
   console.info(i18n('Starting Kimai!'))
 
-  const store = await storeJson.read().const(effects)
+  // Mapped so that choosing an invoice folder does not restart Kimai.
+  const store = await storeJson
+    .read(({ dbPassword, appSecret, adminPassword, smtp }) => ({
+      dbPassword,
+      appSecret,
+      adminPassword,
+      smtp,
+    }))
+    .const(effects)
   if (!store) throw new Error('store.json not found')
   const { dbPassword, appSecret, adminPassword, smtp } = store
 
@@ -51,36 +67,52 @@ export const main = sdk.setupMain(async ({ effects }) => {
     MAILER_FROM: smtpCredentials?.from ?? 'kimai@kimai.local',
   }
 
-  const mysqlSub = sdk.SubContainer.of(
+  const mysqlMounts = sdk.Mounts.of().mountVolume({
+    volume: sdk.volumes.mysql,
+    subpath: null,
+    mountpoint: MYSQL_DATADIR,
+    readonly: false,
+  })
+
+  // A temporary container: the daemons' own are created inside the builder.
+  const freshInstall = await sdk.SubContainer.withTemp(
     effects,
     { imageId: 'mysql' },
-    sdk.Mounts.of().mountVolume({
-      volume: sdk.volumes.mysql,
-      subpath: null,
-      mountpoint: MYSQL_DATADIR,
-      readonly: false,
-    }),
-    'mysql-sub',
+    mysqlMounts,
+    'mysql-probe',
+    async (sub) =>
+      (await sub.exec(['test', '-d', `${MYSQL_DATADIR}/mysql`])).exitCode !== 0,
   )
 
-  const kimaiSub = sdk.SubContainer.of(
-    effects,
-    { imageId: 'kimai' },
-    sdk.Mounts.of().mountVolume({
-      volume: sdk.volumes.main,
-      subpath: null,
-      mountpoint: KIMAI_VAR_DIR,
-      readonly: false,
-    }),
-    'kimai-sub',
-  )
+  // Outlives builder runs, so the status check started by the first one keeps
+  // reporting whichever state the latest one found.
+  const mirrorIdle: { status: T.NamedHealthCheckResultKindInput } = {
+    status: { result: 'disabled' },
+  }
 
-  const freshInstall =
-    (await mysqlSub.exec(['test', '-d', `${MYSQL_DATADIR}/mysql`])).exitCode !==
-    0
+  // Grant changes and the Invoice Export Folder action re-run this builder;
+  // only the invoice mirror restarts, Kimai and MySQL keep running.
+  return sdk.Daemons.dynamic(effects, async ({ effects }) => {
+    const mysqlSub = sdk.SubContainer.of(
+      effects,
+      { imageId: 'mysql' },
+      mysqlMounts,
+      'mysql-sub',
+    )
 
-  return (
-    sdk.Daemons.of(effects)
+    const kimaiSub = sdk.SubContainer.of(
+      effects,
+      { imageId: 'kimai' },
+      sdk.Mounts.of().mountVolume({
+        volume: sdk.volumes.main,
+        subpath: null,
+        mountpoint: KIMAI_VAR_DIR,
+        readonly: false,
+      }),
+      'kimai-sub',
+    )
+
+    const daemons = sdk.Daemons.of(effects)
       // A first start interrupted mid --initialize leaves files but no mysql/,
       // and the entrypoint's retry then aborts on a non-empty dir.
       .addOneshot('clear-partial-init', {
@@ -195,7 +227,197 @@ export const main = sdk.setupMain(async ({ effects }) => {
         },
         requires: ['kimai'],
       })
-  )
+
+    const volumeId = await storeJson
+      .read((s) => s.invoiceVolumeId)
+      .const(effects)
+    // A catalog read that rejects must not keep Kimai and MySQL from starting.
+    const volumes = volumeId
+      ? await sdk
+          .getSharedVolumes(effects)
+          .const()
+          .catch((e: unknown) => {
+            console.error('Reading the shared volume catalog failed:', e)
+            return null
+          })
+      : []
+    const grant = volumes?.find((v) => v.id === volumeId)
+
+    if (!grant || grant.readonly) {
+      mirrorIdle.status = !volumeId
+        ? {
+            result: 'disabled',
+            message: i18n(
+              'No folder selected. Use the "Invoice Export Folder" action to copy invoices to a shared volume.',
+            ),
+          }
+        : !volumes
+          ? {
+              result: 'failure',
+              message: i18n(
+                'Kimai could not read its shared volumes from StartOS. Restart Kimai to try again.',
+              ),
+            }
+          : !grant
+            ? {
+                result: 'failure',
+                message: i18n(
+                  'The selected shared volume is no longer shared with Kimai. Grant it again in StartOS, or choose another folder with the "Invoice Export Folder" action.',
+                ),
+              }
+            : {
+                result: 'failure',
+                message: i18n(
+                  'Kimai has read-only access to ${name}. Give it read/write access in StartOS, or choose another folder.',
+                  { name: grant.name },
+                ),
+              }
+      return daemons.addHealthCheck('invoice-mirror', {
+        ready: {
+          display: i18n('Invoice Export Folder'),
+          fn: () => mirrorIdle.status,
+        },
+        requires: [],
+      })
+    }
+
+    const folder = `${grant.name}/${INVOICE_EXPORT_FOLDER}`
+    const mirrorSub = sdk.SubContainer.of(
+      effects,
+      { imageId: 'kimai' },
+      sdk.Mounts.of().mountVolume({
+        volume: sdk.volumes.main,
+        subpath: null,
+        mountpoint: MIRROR_VAR_DIR,
+        readonly: true,
+      }),
+      'invoice-mirror-sub',
+    )
+    let unavailable = false
+    let startedAt: number | null = null
+
+    return daemons.addDaemon('invoice-mirror', {
+      subcontainer: mirrorSub,
+      exec: {
+        // Optional: an offline volume fails only this daemon, which the
+        // daemon loop retries; a grant or availability change re-runs the
+        // builder, which restarts it.
+        fn: async (sub) => {
+          const outcome = await sub.tryMountSharedVolume({
+            id: grant.id,
+            mountpoint: MIRROR_SHARE_DIR,
+            readonly: false,
+          })
+          unavailable = outcome.kind === 'unavailable'
+          if (outcome.kind === 'unavailable')
+            throw new Error(
+              `Shared volume ${grant.id} is unavailable (${outcome.reason})`,
+            )
+          startedAt = Date.now()
+          // One-way and additive: a copy that differs from Kimai's file is
+          // rewritten, nothing is deleted. Other grantees can write to the
+          // share, so it runs unprivileged, refuses a destination folder that
+          // is not a real directory, and unlinks rather than writes through
+          // whatever sits at a copy's name. No -e: a failed pass must leave
+          // the loop running and the marker stale, which the check reports.
+          return {
+            user: 'www-data',
+            command: [
+              'sh',
+              '-c',
+              [
+                `rm -f ${MIRROR_MARKER}`,
+                "trap 'exit 0' TERM INT",
+                'umask 022',
+                `src=${MIRROR_SOURCE}`,
+                `dest=${MIRROR_SHARE_DIR}/${INVOICE_EXPORT_FOLDER}`,
+                `log() { printf 'invoice-mirror: %s\\n' "$*" >&2; }`,
+                'pass() {',
+                '  [ -d "$src" ] || return 0',
+                '  if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -d "$dest" ]; }; then',
+                '    log "$dest is not a folder (a file or link is in the way); nothing copied"',
+                '    return 1',
+                '  fi',
+                '  if [ ! -e "$dest" ] && ! mkdir "$dest"; then',
+                '    log "cannot create $dest: Kimai needs write permission on the shared volume"',
+                '    return 1',
+                '  fi',
+                '  cd -P "$dest" || return 1',
+                '  if [ "$(pwd -P)" != "$dest" ]; then',
+                '    log "$dest was replaced while being opened; nothing copied"',
+                '    return 1',
+                '  fi',
+                '  if [ ! -w . ]; then',
+                '    log "cannot write to $dest: Kimai needs write permission on it"',
+                '    return 1',
+                '  fi',
+                '  rc=0',
+                '  for f in "$src"/*; do',
+                '    [ -f "$f" ] && [ ! -L "$f" ] || continue',
+                '    n=${f##*/}',
+                '    if [ -L "$n" ]; then',
+                '      rm -f "./$n" || { log "cannot remove the link $n"; rc=1; continue; }',
+                '    elif [ -e "$n" ] && [ ! -f "$n" ]; then',
+                '      log "$n is in the way and is not a file; not copied"',
+                '      rc=1',
+                '      continue',
+                '    fi',
+                '    [ -f "$n" ] && cmp -s "$f" "./$n" && continue',
+                '    cp --remove-destination --no-preserve=mode "$f" "./$n" || { log "cannot copy $n"; rc=1; }',
+                '  done',
+                '  return $rc',
+                '}',
+                'while :; do',
+                `  if pass; then touch ${MIRROR_MARKER}; fi`,
+                '  cd /',
+                `  sleep ${MIRROR_INTERVAL_SECONDS} & wait $!`,
+                'done',
+              ].join('\n'),
+            ],
+          }
+        },
+      },
+      uses: { id: grant.id, name: grant.name },
+      ready: {
+        display: i18n('Invoice Export Folder'),
+        fn: async () => {
+          if (unavailable)
+            return {
+              result: 'failure',
+              message: i18n(
+                '${name} is unavailable. Invoices stay in Kimai and are copied when it returns.',
+                { name: grant.name },
+              ),
+            }
+          const copied = await stat(`${await mirrorSub.rootfs}${MIRROR_MARKER}`)
+            .then((s) => s.mtimeMs)
+            .catch(() => null)
+          const since = copied ?? startedAt
+          if (
+            since !== null &&
+            Date.now() - since > MIRROR_STALE_MINUTES * 60_000
+          )
+            return {
+              result: 'failure',
+              message: i18n(
+                'No copy to ${folder} has completed in the last ${minutes} minutes. Check that Kimai has write permission on the shared volume and that ${folder} is a folder, not a file or link. The invoice-mirror log has details.',
+                { folder, minutes: MIRROR_STALE_MINUTES },
+              ),
+            }
+          if (copied === null)
+            return {
+              result: 'starting',
+              message: i18n('Copying invoices to ${folder}', { folder }),
+            }
+          return {
+            result: 'success',
+            message: i18n('Invoices are copied to ${folder}', { folder }),
+          }
+        },
+      },
+      requires: [],
+    })
+  })
 })
 
 async function resolveSmtp(
