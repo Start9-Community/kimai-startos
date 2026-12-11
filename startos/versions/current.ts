@@ -1,97 +1,77 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
-import { storeJson } from '../fileModels/store.json'
+import { readdir } from 'node:fs/promises'
+import { readDbPassword } from '../fileModels/store.json'
 import { sdk } from '../sdk'
-import {
-  DB_NAME,
-  DB_USER,
-  MYSQL_ARGS,
-  MYSQL_DATADIR,
-  MYSQL_PING,
-  MYSQL_SOCKET,
-} from '../utils'
+import { DB_NAME, DB_USER, MYSQL_X_PLUGIN_OFF, mysqlSubcontainer } from '../utils'
+
+const mysqlSocketClient = [
+  'mysql',
+  '--protocol=socket',
+  '--socket=/var/run/mysqld/mysqld.sock',
+  `--user=${DB_USER}`,
+]
 
 export const current = VersionInfo.of({
   version: '2.70.1:3',
   releaseNotes: {
-    en_US: `Kimai no longer fails to start with "docker-entrypoint.sh exited with code 1", or hangs at "Starting the database...", after its first start was interrupted. The database's unused X Protocol listener is now disabled. The database account repair that ran on every start has been removed; accounts restored from older backups are repaired once during this update.`,
-    es_ES: `Kimai ya no deja de arrancar con el error "docker-entrypoint.sh exited with code 1", ni se queda detenido en "Iniciando la base de datos...", cuando se interrumpió su primer inicio. Se ha desactivado el puerto X Protocol de la base de datos, que no se utilizaba. Se ha eliminado la reparación de la cuenta de la base de datos que se ejecutaba en cada inicio; las cuentas restauradas desde copias de seguridad antiguas se reparan una sola vez durante esta actualización.`,
-    de_DE: `Kimai schlägt nicht mehr mit dem Fehler "docker-entrypoint.sh exited with code 1" fehl und bleibt nicht mehr bei „Datenbank wird gestartet...“ hängen, wenn der erste Start unterbrochen wurde. Der ungenutzte X-Protocol-Port der Datenbank ist jetzt deaktiviert. Die Reparatur des Datenbankkontos bei jedem Start entfällt; aus älteren Backups wiederhergestellte Konten werden bei diesem Update einmalig repariert.`,
-    pl_PL: `Kimai nie kończy już uruchamiania błędem "docker-entrypoint.sh exited with code 1" ani nie zawiesza się na „Uruchamianie bazy danych...”, gdy pierwsze uruchomienie zostało przerwane. Nieużywany port X Protocol bazy danych jest teraz wyłączony. Usunięto naprawę konta bazy danych wykonywaną przy każdym uruchomieniu; konta przywrócone ze starszych kopii zapasowych są naprawiane jednorazowo podczas tej aktualizacji.`,
-    fr_FR: `Kimai ne refuse plus de démarrer avec l'erreur « docker-entrypoint.sh exited with code 1 » et ne reste plus bloqué sur « Démarrage de la base de données... » lorsque son premier démarrage a été interrompu. Le port X Protocol inutilisé de la base de données est désormais désactivé. La réparation du compte de la base de données exécutée à chaque démarrage a été supprimée ; les comptes restaurés depuis d'anciennes sauvegardes sont réparés une seule fois lors de cette mise à jour.`,
+    en_US: 'If the first start is interrupted before MySQL creates the Kimai database directory, restarting Kimai now retries database setup. The unused MySQL X Protocol listener is disabled. Updating repairs database login for affected older backups.',
+    es_ES: 'Si el primer inicio se interrumpe antes de que MySQL cree el directorio de la base de datos de Kimai, el siguiente inicio reintenta la configuración de la base de datos. Se ha desactivado el puerto X Protocol de MySQL que no se utilizaba. La actualización restablece el acceso a la base de datos para las copias de seguridad antiguas afectadas.',
+    de_DE: 'Wird der erste Start unterbrochen, bevor MySQL das Kimai-Datenbankverzeichnis anlegt, wiederholt Kimai die Datenbankeinrichtung beim nächsten Start. Der ungenutzte X-Protocol-Port von MySQL ist jetzt deaktiviert. Das Update stellt den Datenbankzugriff für betroffene ältere Sicherungen wieder her.',
+    pl_PL: 'Jeśli pierwsze uruchomienie zostanie przerwane, zanim MySQL utworzy katalog bazy danych Kimai, przy następnym uruchomieniu konfiguracja bazy danych zostanie ponowiona. Nieużywany port X Protocol MySQL jest teraz wyłączony. Aktualizacja przywraca dostęp do bazy danych w przypadku starszych kopii zapasowych dotkniętych tym problemem.',
+    fr_FR: 'Si le premier démarrage est interrompu avant que MySQL crée le répertoire de la base de données de Kimai, la configuration de la base de données est relancée au démarrage suivant. Le port X Protocol inutilisé de MySQL est désactivé. La mise à jour rétablit l’accès à la base de données pour les anciennes sauvegardes concernées.',
   },
   migrations: {
-    // Every release before this one pinned an SDK older than 5.0.0, whose
-    // restore creates only root@localhost; Kimai connects over TCP. A datadir
-    // restored by one and updated before its first start, or from 2.66.0:0,
-    // never got root@'%' from the old per-start repair.
+    // Backups restored by packages using SDK <5.0.0 may lack the TCP account.
     up: async ({ effects }) => {
-      const dbPassword = await storeJson.read((s) => s.dbPassword).once()
-      if (!dbPassword) return
+      const entries = await readdir(sdk.volumes.mysql.path, {
+        withFileTypes: true,
+      })
+      const schemas = entries
+        .filter((entry) => entry.isDirectory())
+        .map(({ name }) => name)
+      if (!schemas.includes('mysql') || !schemas.includes(DB_NAME)) return
 
-      await sdk.SubContainer.withTemp(
-        effects,
-        { imageId: 'mysql' },
-        sdk.Mounts.of().mountVolume({
-          volume: sdk.volumes.mysql,
-          subpath: null,
-          mountpoint: MYSQL_DATADIR,
-          readonly: false,
-        }),
-        'mysql-account-repair',
-        async (mysqlSub) => {
-          // A datadir without both is a first start that never finished
-          // setup; main's clear-partial-init re-initializes it.
-          if (
-            (
-              await mysqlSub.exec([
-                'sh',
-                '-c',
-                `[ -d "${MYSQL_DATADIR}/mysql" ] && [ -d "${MYSQL_DATADIR}/${DB_NAME}" ]`,
-              ])
-            ).exitCode !== 0
-          )
-            return
+      const dbPassword = await readDbPassword()
 
-          await sdk.Daemons.of(effects)
-            .addDaemon('mysql', {
-              subcontainer: mysqlSub,
-              exec: {
-                command: sdk.useEntrypoint(MYSQL_ARGS),
-                env: {
-                  MYSQL_ROOT_PASSWORD: dbPassword,
-                  MYSQL_DATABASE: DB_NAME,
-                },
-              },
-              ready: {
-                display: null,
-                fn: async () =>
-                  (
-                    await mysqlSub.exec(MYSQL_PING, {
-                      env: { MYSQL_PWD: dbPassword },
-                    })
-                  ).exitCode === 0
-                    ? { result: 'success' }
-                    : { result: 'starting' },
-              },
-              requires: [],
-            })
-            .addOneshot('repair-root-account', {
-              subcontainer: mysqlSub,
-              exec: {
-                command: [
-                  'sh',
-                  '-ec',
-                  // printf is a shell builtin, so the password reaches mysql on
-                  // stdin and never appears in any process's argv.
-                  `printf "CREATE USER IF NOT EXISTS '${DB_USER}'@'%%' IDENTIFIED BY '%s'; GRANT ALL PRIVILEGES ON *.* TO '${DB_USER}'@'%%' WITH GRANT OPTION; FLUSH PRIVILEGES;" "$MYSQL_PWD" | mysql --socket=${MYSQL_SOCKET} -u ${DB_USER}`,
-                ],
-                env: { MYSQL_PWD: dbPassword },
-              },
-              requires: ['mysql'],
-            })
-            .runUntilSuccess(600_000)
-        },
-      )
+      const mysqlSub = mysqlSubcontainer(effects, 'mysql-account-repair')
+      const env = { MYSQL_PWD: dbPassword }
+
+      await sdk.Daemons.of(effects)
+        .addDaemon('mysql', {
+          subcontainer: mysqlSub,
+          exec: {
+            command: sdk.useEntrypoint(['--skip-networking', MYSQL_X_PLUGIN_OFF]),
+          },
+          ready: {
+            display: null,
+            fn: async (abort) => {
+              const { exitCode } = await mysqlSub.exec(
+                [...mysqlSocketClient, '--execute=SELECT 1'],
+                { env, abort },
+              )
+              return { result: exitCode === 0 ? 'success' : 'starting' }
+            },
+          },
+          requires: [],
+        })
+        .addOneshot('repair-root-account', {
+          subcontainer: mysqlSub,
+          exec: {
+            fn: async (sub, abort) => {
+              await sub.execFail(mysqlSocketClient, {
+                env,
+                abort,
+                input: [
+                  `CREATE USER IF NOT EXISTS '${DB_USER}'@'%' IDENTIFIED BY '${dbPassword}';`,
+                  `GRANT ALL PRIVILEGES ON *.* TO '${DB_USER}'@'%' WITH GRANT OPTION;`,
+                ].join('\n'),
+              })
+              return null
+            },
+          },
+          requires: ['mysql'],
+        })
+        .runUntilSuccess(600_000)
     },
     down: IMPOSSIBLE,
   },
