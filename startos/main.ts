@@ -34,7 +34,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     .getOwn(
       effects,
       uiMultiHostId,
-      host => host?.bindings[uiPort]?.interfaces[uiInterfaceId],
+      (host) => host?.bindings[uiPort]?.interfaces[uiInterfaceId],
     )
     .const()
   const trustedHosts = trustedHostsEnv(ui?.addressInfo.hostnames ?? [])
@@ -54,7 +54,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     effects,
     { imageId: 'mysql' },
     sdk.Mounts.of().mountVolume({
-      volumeId: 'mysql',
+      volume: sdk.volumes.mysql,
       subpath: null,
       mountpoint: MYSQL_DATADIR,
       readonly: false,
@@ -66,7 +66,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     effects,
     { imageId: 'kimai' },
     sdk.Mounts.of().mountVolume({
-      volumeId: 'main',
+      volume: sdk.volumes.main,
       subpath: null,
       mountpoint: KIMAI_VAR_DIR,
       readonly: false,
@@ -92,8 +92,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
         ready: {
           display: i18n('Database'),
           fn: async () => {
-            // Over the socket: a restored datadir has no TCP-reachable account
-            // until ensure-db-access has run.
+            // Over the socket: a datadir restored by an SDK before 5.0.0 has no
+            // TCP-reachable account until ensure-db-access has run.
             const { exitCode } = await mysqlSub.exec(
               [
                 'mysql',
@@ -119,8 +119,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
         },
         requires: [],
       })
-      // The SDK's mysqldump restore creates only root@localhost, and Kimai
-      // connects over TCP.
+      // SDKs before 5.0.0 restored only root@localhost, and Kimai connects
+      // over TCP.
       .addOneshot('ensure-db-access', {
         subcontainer: mysqlSub,
         exec: {
