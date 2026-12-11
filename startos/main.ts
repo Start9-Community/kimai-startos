@@ -74,14 +74,22 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'kimai-sub',
   )
 
+  // The entrypoint creates kimai/ only after it has set the root password.
   const freshInstall =
-    (await mysqlSub.exec(['test', '-d', `${MYSQL_DATADIR}/mysql`])).exitCode !==
-    0
+    (
+      await mysqlSub.exec([
+        'sh',
+        '-c',
+        `[ -e "${MYSQL_DATADIR}/${DB_NAME}" ] || [ -L "${MYSQL_DATADIR}/${DB_NAME}" ]`,
+      ])
+    ).exitCode !== 0
 
   return (
     sdk.Daemons.of(effects)
-      // A first start interrupted mid --initialize leaves files but no mysql/,
-      // and the entrypoint's retry then aborts on a non-empty dir.
+      // A first start interrupted before the entrypoint created kimai/ leaves a
+      // datadir that either makes the retry exit 1 (stray files, or corrupt
+      // redo logs) or starts with no root password. None holds data; any kimai
+      // entry might, so it is never wiped.
       .addOneshot('clear-partial-init', {
         subcontainer: mysqlSub,
         exec: {
@@ -90,7 +98,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
             '-ec',
             [
               `D=${MYSQL_DATADIR}`,
-              `if [ -d "$D/mysql" ] || [ -d "$D/${DB_NAME}" ]; then exit 0; fi`,
+              `if [ -e "$D/${DB_NAME}" ] || [ -L "$D/${DB_NAME}" ]; then exit 0; fi`,
               'if [ -n "$(ls -A "$D")" ]; then echo "Clearing a partially initialized MySQL data directory"; fi',
               'find "$D" -mindepth 1 -delete',
             ].join('\n'),

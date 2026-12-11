@@ -85,7 +85,7 @@ Install generates the MySQL root password and Symfony `APP_SECRET` into `store.j
 
 On every start:
 
-1. The `clear-partial-init` oneshot empties the MySQL data directory if it has neither the `mysql/` system schema nor the `kimai` database directory — what a first start stopped mid-initialization leaves, and which otherwise makes the `mysql` entrypoint exit 1 on every start. Such a directory holds no data; it logs one line when it clears one.
+1. The `clear-partial-init` oneshot empties the MySQL data directory unless it has a `kimai` database entry. The entrypoint creates `kimai/` only after it has set the root password, so a first start stopped before then leaves a directory that either makes the `mysql` entrypoint exit 1 on every start (stray files, or corrupt redo logs) or starts with no root password and hangs at "Starting the database...". Such a directory holds no data; it logs one line when it clears one, and never touches a directory with any `kimai` entry.
 2. MySQL comes up (on the first start it initializes its data directory — several minutes is normal) and the `ensure-db-access` oneshot grants `root@%`, which a restore by an SDK before 5.0.0 lacks (see [Backups and Restore](#backups-and-restore)).
 3. Kimai's entrypoint runs `kimai:install`, applying any pending schema migrations, then starts Apache.
 4. The `apply-admin-credentials` oneshot runs `kimai:user:create --ignore-existing` followed by `kimai:user:password`, so the `admin` super-admin exists and carries the password in `store.json`. **The package owns this account's password**: a change made inside Kimai reverts on the next start, and rotation goes through the Set Admin Password action.
