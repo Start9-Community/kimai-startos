@@ -81,7 +81,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
     mysqlMounts,
     'mysql-probe',
     async (sub) =>
-      (await sub.exec(['test', '-d', `${MYSQL_DATADIR}/mysql`])).exitCode !== 0,
+      (
+        await sub.exec([
+          'sh',
+          '-c',
+          `[ -e "${MYSQL_DATADIR}/${DB_NAME}" ] || [ -L "${MYSQL_DATADIR}/${DB_NAME}" ]`,
+        ])
+      ).exitCode !== 0,
   )
 
   // Outlives builder runs, so the status check started by the first one keeps
@@ -114,7 +120,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
     const daemons = sdk.Daemons.of(effects)
       // A first start interrupted mid --initialize leaves files but no mysql/,
-      // and the entrypoint's retry then aborts on a non-empty dir.
+      // and the entrypoint's retry aborts on a non-empty dir. One interrupted
+      // after mysql/ but before the entrypoint set the root password and
+      // created the database leaves no kimai/, and the retry skips setup and
+      // never accepts the password. Neither holds data.
       .addOneshot('clear-partial-init', {
         subcontainer: mysqlSub,
         exec: {
@@ -123,7 +132,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
             '-ec',
             [
               `D=${MYSQL_DATADIR}`,
-              `if [ -d "$D/mysql" ] || [ -d "$D/${DB_NAME}" ]; then exit 0; fi`,
+              // Any kimai entry means data may be on disk: never wipe it.
+              `if [ -e "$D/${DB_NAME}" ] || [ -L "$D/${DB_NAME}" ]; then exit 0; fi`,
               'if [ -n "$(ls -A "$D")" ]; then echo "Clearing a partially initialized MySQL data directory"; fi',
               'find "$D" -mindepth 1 -delete',
             ].join('\n'),
