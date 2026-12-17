@@ -34,8 +34,8 @@ verified, tried, and decided belongs in the commit message and the PR body.
 
 ## This repo
 
-- **Pin the bare `kimai/kimai2:<version>` tag, never `latest` or `fpm`** — those are PHP-FPM builds with no web server.
-- **Bump MySQL through `MYSQL_VERSION` in `startos/manifest/index.ts`, never by editing the tag string.** Doctrine's `serverVersion` reads the same constant, and a mismatch produces wrong DDL, not an error.
+For upstream image bumps, see [UPDATING.md](UPDATING.md).
+
 - **Keep the generated database password alphanumeric** — the image's entrypoint splits `DATABASE_URL` on `/`, `:` and `@`, and a punctuation character breaks its wait loop silently.
 - **Keep `versions/v2.70.1_3.ts` registered in `versions/index.ts`** — its `up` is the account repair for data older than `2.70.1:3`, which older restores need before Kimai can connect over TCP.
 - **`TRUSTED_HOSTS` reaches PHP only through the Apache drop-in the `kimai` daemon writes before `exec /entrypoint.sh`.** The image's vhost `PassEnv`s a fixed list that does not include it, and `sdk.useEntrypoint()` can only append arguments, so it cannot add the line. Emit anchored, unescaped hostnames joined with `|`; Kimai's processor splits on `|` and treats anything else as a raw regex. An empty list must stay empty.
