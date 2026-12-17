@@ -15,7 +15,7 @@ This package wraps two published images: Kimai's own `kimai/kimai2` and the offi
   done
   ```
 
-  The `<version>` digest must equal the `apache` digest. A release can exist without a published image; pin the newest tag that has one.
+  The `<version>` digest must equal the `apache` digest. A release can exist without a published image; pin the newest tag that has one. Use the bare `kimai/kimai2:<version>` tag, not `latest` or `fpm`, which are PHP-FPM builds without a web server.
 
   The current pin lives in `startos/manifest/index.ts` at `images.kimai.source.dockerTag`.
 
